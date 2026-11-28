@@ -1,78 +1,236 @@
-// The screenshot scenes behind ?shot=start|play|end. Each one starts a fresh world from the seed
-// and plays the real rules forward: the digger walks, digs a shaft down toward the nearest gems and
-// builds a few blocks (the sand falls, as the twist says), so the same seed always gives the same frame.
-import { GEM, LAVA, STEP } from './config.js';
-import { MODE_PLAY, MODE_TITLE } from './game.js';
+// The staged frames behind ?shot=start|play|build|end|win. Each one grows the world from the seed,
+// plays the real rules forward, and leaves the scene at a fixed moment, so every run of the same
+// URL paints the same frame. Staging only ever moves the camera, marks blocks for the crumble and
+// hands out the crystals the HUD should show; the physics, meshing and rules are the game's own.
+import { AIR, CRYSTAL, CRYSTALS, ISLAND, STEP } from './config.js';
+import { MODE_LOST, MODE_PLAY, MODE_TITLE, MODE_WON } from './game.js';
 
-/** Hold the controls for `seconds` of play. */
-function play(game, seconds, controls) {
-  for (let t = 0; t < seconds; t += STEP) game.step(STEP, { move: 0, jump: false, slot: -1, dig: false, place: false, mouse: { x: 0, y: 0 }, ...controls });
-}
+const IDLE = { move: { forward: 0, strafe: 0 }, jump: false, sprint: false, slot: -1, mine: false, build: false };
 
-/** Dig straight down under the digger (both columns its body stands on) `depth` tiles, a tile at a time, falling as it goes. */
-function digDown(game, depth) {
-  for (let i = 0; i < depth; i += 1) {
-    const b = game.player.body;
-    const y = Math.floor(b.y + 1.75);
-    game.digAt(Math.floor(b.x), y);
-    game.digAt(Math.floor(b.x + 0.74), y);
-    play(game, 0.3, {});
+function simulate(game, seconds, overrides = {}) {
+  const yaw = overrides.yaw ?? game.player.body.yaw;
+  const pitch = overrides.pitch ?? game.player.body.pitch;
+  for (let t = 0; t < seconds; t += STEP) {
+    game.step(STEP, { ...IDLE, yaw, pitch, ...overrides, move: overrides.move ?? IDLE.move });
+    if (game.run.mode !== MODE_PLAY) break;
   }
 }
 
-/** Dig the cells beside the digger, `steps` columns toward `side` (-1 or 1), walking into the gap. */
-function tunnel(game, side, steps) {
-  for (let i = 0; i < steps; i += 1) {
-    const b = game.player.body;
-    const x = Math.floor(b.x + 0.35) + side;
-    const y = Math.floor(b.y + 1.2);
-    game.digAt(x, y);
-    game.digAt(x, y - 1);
-    play(game, 0.1, { move: side });
-  }
+function face(player, tx, ty, tz) {
+  const eye = player.eye();
+  const dx = tx - eye.x;
+  const dy = ty - eye.y;
+  const dz = tz - eye.z;
+  player.body.yaw = Math.atan2(-dx, -dz);
+  player.body.pitch = Math.atan2(dy, Math.hypot(dx, dz));
 }
 
-/**
- * Set `game` to the named scene (start, play or end; any other name is start), returning the best time
- * the screen shows.
- */
-export function stageShot(name, game) {
+function standAt(game, x, z, keepLook) {
+  const top = game.world.colTop(Math.round(x), Math.round(z));
+  if (top < 0) return false;
+  game.player.respawn(x, top + 1.02, z, keepLook ? game.player.body.yaw : 0);
+  return true;
+}
+
+function harvest(game, count) {
+  let given = 0;
+  for (const crystal of game.world.state.crystals) {
+    if (given >= count) break;
+    if (crystal.taken) continue;
+    const { x, y, z } = crystal;
+    if (game.world.get(x, y, z) !== CRYSTAL) continue;
+    game.world.set(x, y, z, AIR);
+    crystal.taken = true;
+    game.run.crystals += 1;
+    given += 1;
+  }
+  return given;
+}
+
+/** Columns whose top is open to the sky, on the edge of the isle, ahead of the camera. */
+function rimAhead(world, px, pz, yaw, maxDist, limit) {
+  const dirX = -Math.sin(yaw);
+  const dirZ = -Math.cos(yaw);
+  const found = [];
+  for (let x = 16; x < 80; x += 1) {
+    for (let z = 16; z < 80; z += 1) {
+      const top = world.colTop(x, z);
+      if (top < 0) continue;
+      const dx = x + 0.5 - px;
+      const dz = z + 0.5 - pz;
+      const dist = Math.hypot(dx, dz);
+      if (dist < 3 || dist > maxDist) continue;
+      const aligned = (dx * dirX + dz * dirZ) / dist;
+      if (aligned < 0.55) continue;
+      const edge = world.colTop(x + 1, z) < top || world.colTop(x - 1, z) < top || world.colTop(x, z + 1) < top || world.colTop(x, z - 1) < top;
+      if (!edge) continue;
+      found.push({ x, z, top, score: aligned * 2.2 - dist / maxDist });
+    }
+  }
+  found.sort((a, b) => b.score - a.score);
+  return found.slice(0, limit);
+}
+
+/** Find the piece of rim closest to a compass angle so the camera can be put behind it. */
+function rimToward(world, angle) {
+  let best = null;
+  for (let x = 20; x < 76; x += 1) {
+    for (let z = 20; z < 76; z += 1) {
+      const top = world.colTop(x, z);
+      if (top < 0) continue;
+      const dx = x - ISLAND.cx;
+      const dz = z - ISLAND.cz;
+      const dist = Math.hypot(dx, dz);
+      const offset = Math.abs(Math.atan2(Math.sin(Math.atan2(dz, dx) - angle), Math.cos(Math.atan2(dz, dx) - angle)));
+      if (offset > 0.14 || dist < 12) continue;
+      const score = offset * 40 - dist;
+      if (!best || score < best.score) best = { x, z, top, dist, score, angle: Math.atan2(dz, dx) };
+    }
+  }
+  return best;
+}
+
+function bridgeToIslet(game) {
+  const { world, crumble } = game;
+  const far = world.state.crystals.reduce((pick, crystal) => {
+    const d = Math.hypot(crystal.x - ISLAND.cx, crystal.z - ISLAND.cz);
+    const best = Math.hypot(pick.x - ISLAND.cx, pick.z - ISLAND.cz);
+    return d > best ? crystal : pick;
+  });
+  const ix = far.x;
+  const iz = far.z;
+  let start = null;
+  let shortest = Infinity;
+  for (let x = 20; x < 76; x += 1) {
+    for (let z = 20; z < 76; z += 1) {
+      const top = world.colTop(x, z);
+      if (top < 0) continue;
+      const dist = Math.hypot(x - ix, z - iz);
+      if (dist < shortest) {
+        shortest = dist;
+        start = { x, z, top };
+      }
+    }
+  }
+  if (!start) return null;
+  const deckHigh = start.top;
+  const deckLow = far.y - 1;
+  const steps = Math.max(3, Math.floor(shortest) - 4);
+  let laid = 0;
+  for (let i = 1; i <= steps; i += 1) {
+    const t = i / steps;
+    const x = Math.round(start.x + (ix - start.x) * t);
+    const z = Math.round(start.z + (iz - start.z) * t);
+    const y = Math.round(deckHigh + (deckLow - deckHigh) * t);
+    if (world.get(x, y, z) !== AIR) continue;
+    if (world.place(x, y, z, 2)) {
+      crumble.markPlaced(x, y, z);
+      laid += 1;
+    }
+  }
+  return { start, far, laid, deckHigh, deckLow };
+}
+
+function crouchOverEdge(game, x, z, top) {
+  game.player.respawn(x + 0.5, top + 1.02, z + 0.5, 0);
+}
+
+export function stageShot(name, game, renderer) {
   game.reset();
-  if (name !== 'play' && name !== 'end') {
-    game.run.mode = MODE_TITLE;
-    return 0;
-  }
-  game.run.mode = MODE_PLAY;
-  play(game, 0.5, {});
-  // Walk to the column above the shallowest gem and dig down to its row, then tunnel to it.
-  const b = game.player.body;
-  const gems = game.world.state.gems.slice().sort((p, q) => p[1] - q[1] || Math.abs(p[0] - b.x) - Math.abs(q[0] - b.x));
-  const [gx, gy] = gems[0];
-  const side = gx > b.x ? 1 : -1;
-  for (let i = 0; i < 400 && Math.floor(game.player.body.x + 0.35) !== gx - side * 3; i += 1) play(game, 0.05, { move: side, jump: true });
-  play(game, 0.6, {});
-  digDown(game, Math.max(0, gy - Math.floor(game.player.body.y + 1.7) + 1));
-  tunnel(game, side, 4);
-  if (game.world.get(gx, gy) === GEM) game.digAt(gx, gy);
-  // Build a short stair back up: dirt, then sand on it, which holds; sand placed over the gap would drop.
-  game.run.slot = 0;
-  const px = Math.floor(game.player.body.x + 0.35) - side;
-  const py = Math.floor(game.player.body.y);
-  game.placeAt(px, py);
-  game.run.slot = 1;
-  game.placeAt(px, py - 1);
-  play(game, 1.2, {});
-  game.run.time += 71;
-  game.run.message = `Gem ${game.run.gems} of 6`;
-  if (name === 'end') {
-    // Head for the nearest lava pool and dig down into it, as a greedy digger does: the run ends in the lava.
-    let lavaX = -1;
-    for (let x = 0; x < game.world.width; x += 1) if (game.world.get(x, game.world.height - 3) === LAVA && (lavaX < 0 || Math.abs(x - game.player.body.x) < Math.abs(lavaX - game.player.body.x))) lavaX = x;
-    const way = lavaX > game.player.body.x ? 1 : -1;
-    for (let i = 0; i < 60 && (lavaX + 0.5 - (game.player.body.x + 0.375)) * way > 0.5; i += 1) tunnel(game, way, 1);
-    for (let i = 0; i < 60 && game.run.mode === MODE_PLAY; i += 1) digDown(game, 1);
-    game.run.time += 40;
-  }
-  return 0;
-}
+  const { world, crumble, player, run } = game;
 
+  if (name === 'start' || name === 'title') {
+    run.mode = MODE_TITLE;
+    renderer.pose(ISLAND.cx + 34, 34, ISLAND.cz - 44);
+    renderer.lookAt(ISLAND.cx, 15, ISLAND.cz);
+    return run.mode;
+  }
+
+  if (name === 'win') {
+    run.mode = MODE_PLAY;
+    simulate(game, 12);
+    harvest(game, CRYSTALS);
+    run.time = 118;
+    run.mode = MODE_WON;
+    renderer.pose(ISLAND.cx + 26, 30, ISLAND.cz + 30);
+    renderer.lookAt(ISLAND.cx, 16, ISLAND.cz);
+    return run.mode;
+  }
+
+  if (name === 'build') {
+    run.mode = MODE_PLAY;
+    simulate(game, 10);
+    harvest(game, 3);
+    const bridge = bridgeToIslet(game);
+    if (bridge) {
+      crouchOverEdge(game, bridge.start.x, bridge.start.z, bridge.start.top);
+      face(player, bridge.far.x + 0.5, bridge.far.y + 0.6, bridge.far.z + 0.5);
+      // The rim under the new bridge gives way: mark the near deck, then let two blocks drop.
+      const near = rimAhead(world, player.body.x, player.body.z, player.body.yaw, 18, 40);
+      near.forEach((cell) => {
+        for (let d = 0; d < 3; d += 1) if (world.solid(cell.x, cell.top - d, cell.z)) crumble.shakeUp(cell.x, cell.top - d, cell.z, 30);
+      });
+      for (let i = 0; i < 6; i += 1) {
+        const cell = near[i];
+        if (cell && world.solid(cell.x, cell.top, cell.z)) {
+          crumble.detach({ x: cell.x, y: cell.top, z: cell.z, block: world.get(cell.x, cell.top, cell.z) }, true);
+        }
+      }
+      simulate(game, 0.5);
+      face(player, bridge.far.x + 0.5, bridge.far.y + 1.2, bridge.far.z + 0.5);
+      run.time = 74;
+    }
+    return run.mode;
+  }
+
+  if (name === 'end' || name === 'lose') {
+    run.mode = MODE_PLAY;
+    simulate(game, 16);
+    harvest(game, 3);
+    const rim = rimToward(world, -2.3);
+    if (rim) {
+      // Walk straight off the crumbling edge and fall; the frame is held once the void is claimed.
+      crouchOverEdge(game, rim.x + 3, rim.z + 3, world.colTop(rim.x + 3, rim.z + 3));
+      face(player, rim.x - 10, rim.top, rim.z);
+      simulate(game, 1.2, { move: { forward: 1, strafe: 0 }, sprint: true });
+      for (let i = 0; i < 400 && run.mode === MODE_PLAY; i += 1) simulate(game, STEP, { move: { forward: 1, strafe: 0 }, sprint: true });
+      run.time = Math.max(run.time, 96);
+    }
+    if (run.mode !== MODE_LOST) {
+      // Fallback: set the walker just off the rim so the fall is guaranteed to stage.
+      player.respawn(ISLAND.cx + 30, 12, ISLAND.cz + 30, 0);
+      for (let i = 0; i < 400 && run.mode === MODE_PLAY; i += 1) simulate(game, STEP);
+    }
+    renderer.pose(ISLAND.cx + 6, 6, ISLAND.cz - 30);
+    renderer.lookAt(ISLAND.cx, 18, ISLAND.cz);
+    return run.mode;
+  }
+
+  // 'play' (and anything unknown): stand in from the rim, look out at a rim that is going.
+  run.mode = MODE_PLAY;
+  simulate(game, 40);
+  harvest(game, 2);
+  const rim = rimToward(world, -2.3);
+  if (rim) {
+    const inward = 9;
+    const dx = (rim.x - ISLAND.cx) / Math.max(1e-6, Math.hypot(rim.x - ISLAND.cx, rim.z - ISLAND.cz));
+    const dz = (rim.z - ISLAND.cz) / Math.max(1e-6, Math.hypot(rim.x - ISLAND.cx, rim.z - ISLAND.cz));
+    const px = rim.x - dx * inward;
+    const pz = rim.z - dz * inward;
+    if (standAt(game, px, pz, false)) face(player, rim.x + dx * 6, rim.top - 1.5, rim.z + dz * 6);
+    const ahead = rimAhead(world, player.body.x, player.body.z, player.body.yaw, 26, 46);
+    ahead.forEach((cell) => {
+      for (let d = 0; d < 3; d += 1) if (world.solid(cell.x, cell.top - d, cell.z)) crumble.shakeUp(cell.x, cell.top - d, cell.z, 14);
+    });
+    for (let i = 0; i < 10; i += 1) {
+      const cell = ahead[i];
+      if (!cell) break;
+      const y = cell.top - (i % 2);
+      if (world.solid(cell.x, y, cell.z)) crumble.detach({ x: cell.x, y, z: cell.z, block: world.get(cell.x, y, cell.z) }, true);
+    }
+    simulate(game, 0.42);
+    face(player, rim.x + dx * 6, rim.top - 2.4, rim.z + dz * 6);
+    run.time = 88;
+  }
+  return run.mode;
+}

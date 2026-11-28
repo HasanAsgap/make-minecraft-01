@@ -3,14 +3,70 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Pocket Quarry</title>
-<style>
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #11141b; }
-  #game { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; touch-action: none; }
-</style>
+<title>Skyfall Isles — a crumbling voxel island</title>
+<link rel="stylesheet" href="./ui.css">
 </head>
 <body>
-<canvas id="game" aria-label="Pocket Quarry: dig through the block ground, place blocks and bring up six gems"></canvas>
+<main id="stage">
+  <canvas id="view" aria-label="Skyfall Isles: a floating voxel island that crumbles at its rim"></canvas>
+
+  <section id="hud" class="hidden">
+    <div class="hud-bar">
+      <div class="hud-brand">
+        <span class="brand-name">Skyfall Isles</span>
+        <span class="brand-sub">find the six Sky Crystals</span>
+      </div>
+      <div class="hud-integrity">
+        <div class="integrity-label"><span>Island Integrity</span><b id="integrity-value">100%</b></div>
+        <div class="integrity-track"><div id="integrity-fill"></div></div>
+      </div>
+      <div class="hud-clock">
+        <b id="timer">0:00</b>
+        <span id="crystal-tally">Crystals 0 / 6</span>
+      </div>
+    </div>
+    <div id="toast" class="toast"></div>
+    <div id="hotbar" class="hotbar"></div>
+    <div id="hints" class="hints"><kbd>LMB</kbd> mine &nbsp; <kbd>RMB</kbd> build &nbsp; <kbd>1</kbd>–<kbd>5</kbd> blocks &nbsp; <kbd>Esc</kbd> free the mouse</div>
+    <div id="crosshair" class="crosshair"></div>
+  </section>
+
+  <section id="title" class="screen">
+    <div class="panel title-panel">
+      <p class="eyebrow">a floating voxel sandbox</p>
+      <h1>Skyfall Isles</h1>
+      <p class="lede">The isle is coming apart under your feet. Bridge the gaps, dig deep, and recover all <b>six Sky Crystals</b> before the rim falls into the void.</p>
+      <ul class="rules">
+        <li><span>Move</span><kbd>W A S D</kbd><kbd>Space</kbd> jump<kbd>Shift</kbd> sprint</li>
+        <li><span>Look</span><kbd>Mouse</kbd> free look with pointer lock</li>
+        <li><span>Build</span><kbd>LMB</kbd> mine<kbd>RMB</kbd> place<kbd>1</kbd>–<kbd>5</kbd> block</li>
+        <li><span>Beware</span>every few seconds the outermost ring cracks, shakes, and drops away</li>
+      </ul>
+      <button id="start-button" type="button">Enter the isles</button>
+      <p class="foot">Synthesized sound · one shrinking island · six crystals · no second chances</p>
+    </div>
+  </section>
+
+  <section id="paused" class="screen hidden">
+    <div class="panel pause-panel">
+      <p class="eyebrow">mouse released</p>
+      <h2>Paused</h2>
+      <p class="lede">The isle waits, and so does the rim. Click to keep going.</p>
+      <button id="resume-button" type="button">Resume</button>
+    </div>
+  </section>
+
+  <section id="end" class="screen hidden">
+    <div class="panel end-panel">
+      <p id="end-eyebrow" class="eyebrow">the isle took you</p>
+      <h2 id="end-title">You fell</h2>
+      <p id="end-body" class="lede"></p>
+      <p class="end-stats"><span id="end-time">0:00</span><span id="end-crystals">0 / 6 crystals</span></p>
+      <button id="restart-button" type="button">Run again<kbd>R</kbd></button>
+    </div>
+  </section>
+</main>
+<script src="./vendor/three.min.js"></script>
 <script type="module" src="./src/main.js"></script>
 </body>
 </html>

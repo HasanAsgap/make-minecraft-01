@@ -1,24 +1,33 @@
-// Boot and the one loop: input is read every frame, the game advances in fixed 1/60 s steps and the
-// renderer paints what is there. Title, play, paused, won and lost screens.
-//
-// ?seed=N fixes the world. ?shot=start|play|end (with &seed=N) stages that scene instead of running
-// the loop, paints it twice and sets window.__shotReady for a screenshot.
-import { BEST_KEY, STEP, VIEW } from './config.js';
-import { createRandom } from './random.js';
+// Boot and the one loop: the title drifts around the isle, play advances in fixed steps and paints
+// first person, and the two endings hold the last frame behind their card. ?seed=N picks the island;
+// ?shot=start|play|build|end|win paints a staged frame and sets window.__shotReady.
+import { STEP } from './config.js';
 import { createGame, MODE_LOST, MODE_PAUSED, MODE_PLAY, MODE_TITLE, MODE_WON } from './game.js';
-import { ACTION_CONFIRM, ACTION_PAUSE, createInput } from './input.js';
 import { createRenderer } from './render.js';
+import { ACT_PAUSE, ACT_RESTART, ACT_START, createInput } from './input.js';
+import { createAudio } from './audio.js';
+import { createUi } from './ui.js';
 import { stageShot } from './shots.js';
 
-const MAX_FRAME = 0.25;
+const BEST_KEY = 'skyfall-isles-best';
 const params = new URLSearchParams(window.location.search);
 const shot = params.get('shot');
 const seedParam = Number.parseInt(params.get('seed') ?? '', 10);
-const seed = Number.isInteger(seedParam) ? seedParam : Math.floor(Math.random() * 4294967296);
+const seed = Number.isInteger(seedParam) ? seedParam : 7;
 
-const canvas = document.getElementById('game');
-const game = createGame(createRandom(seed));
+const canvas = document.getElementById('view');
+const audio = createAudio();
+const ui = createUi();
+const game = createGame({ seed, audio, ui });
 const renderer = createRenderer(canvas);
+const { world, crumble, player, run } = game;
+window.__skyfall = game;
+
+function resize() {
+  renderer.resize(window.innerWidth, window.innerHeight);
+}
+window.addEventListener('resize', resize);
+resize();
 
 function readBest() {
   try {
@@ -28,62 +37,153 @@ function readBest() {
   }
 }
 
-function runShot(name) {
-  const best = stageShot(name, game);
-  const mouse = { x: VIEW.width / 2 + 40, y: VIEW.height / 2 + 30 };
-  let painted = 0;
-  function paint() {
-    renderer.draw(game, mouse, best);
-    painted += 1;
-    if (painted < 2) requestAnimationFrame(paint);
-    else window.__shotReady = true;
+function writeBest(seconds) {
+  const best = readBest();
+  if (!best || seconds < best) {
+    try {
+      window.localStorage.setItem(BEST_KEY, String(Math.floor(seconds)));
+    } catch {
+      // Without storage the best time only lasts this visit.
+    }
   }
-  requestAnimationFrame(paint);
+}
+
+let input = null;
+
+function begin() {
+  game.reset();
+  run.mode = MODE_PLAY;
+  ui.showPlay();
+  audio.unlock();
+  if (input) input.lock();
+}
+
+function pause() {
+  if (run.mode !== MODE_PLAY) return;
+  run.mode = MODE_PAUSED;
+  ui.showPaused();
+}
+
+function resume() {
+  if (run.mode !== MODE_PAUSED) return;
+  run.mode = MODE_PLAY;
+  ui.hidePaused();
+  audio.unlock();
+  if (input) input.lock();
+}
+
+function finish() {
+  if (run.mode === MODE_WON) {
+    writeBest(run.time);
+    ui.toast('All six crystals — the isles hold');
+  } else {
+    ui.toast('The void took you');
+  }
+  if (input) input.unlock();
+  ui.showEnd({ won: run.mode === MODE_WON, time: run.time, crystals: run.crystals, reason: run.reason });
 }
 
 function runGame() {
-  const input = createInput(canvas, VIEW);
-  let best = readBest();
-  let accumulator = 0;
-  let last = performance.now();
+  input = createInput(canvas);
+  input.onLock((locked) => {
+    if (!locked && run.mode === MODE_PLAY) pause();
+  });
+  document.getElementById('start-button').addEventListener('click', begin);
+  document.getElementById('restart-button').addEventListener('click', begin);
+  document.getElementById('resume-button').addEventListener('click', resume);
+  document.getElementById('title').addEventListener('click', (event) => {
+    if (event.target.closest('button')) return;
+    begin();
+  });
 
-  function finish() {
-    if (game.run.mode === MODE_WON && (best === 0 || game.run.time < best)) {
-      best = Math.floor(game.run.time);
-      try {
-        window.localStorage.setItem(BEST_KEY, String(best));
-      } catch {
-        // Storage can be off: the best time then lasts this visit only.
-      }
-    }
-  }
+  ui.showTitle();
+  let last = performance.now();
+  let clock = 0;
 
   function frame(now) {
     requestAnimationFrame(frame);
-    accumulator += Math.min((now - last) / 1000, MAX_FRAME);
+    const dt = Math.min((now - last) / 1000, 0.12);
     last = now;
+    clock += dt;
     const actions = input.takeActions();
-    const { run } = game;
-    if (actions & ACTION_CONFIRM && (run.mode === MODE_TITLE || run.mode === MODE_WON || run.mode === MODE_LOST)) {
-      game.reset();
-      run.mode = MODE_PLAY;
-      input.takeClicks();
-    } else if (actions & ACTION_PAUSE && run.mode === MODE_PLAY) run.mode = MODE_PAUSED;
-    else if (actions & (ACTION_PAUSE | ACTION_CONFIRM) && run.mode === MODE_PAUSED) run.mode = MODE_PLAY;
-    while (accumulator >= STEP) {
-      const clicks = input.takeClicks();
-      const before = run.mode;
-      game.step(STEP, { move: input.move(), jump: input.jump(), slot: input.takeSlot(), dig: clicks.dig, place: clicks.place, mouse: input.mouse });
-      if (before === MODE_PLAY && run.mode !== MODE_PLAY && run.mode !== MODE_PAUSED) finish();
-      accumulator -= STEP;
+
+    if (run.mode === MODE_TITLE) {
+      if (actions & ACT_START) begin();
+      const angle = -0.72 + Math.sin(clock * 0.07) * 0.07;
+      renderer.pose(48 + Math.cos(angle) * 54, 32 + Math.sin(clock * 0.21) * 0.6, 48 + Math.sin(angle) * 54);
+      renderer.lookAt(48, 14.5, 48);
+      renderer.setAim(null);
+      renderer.draw(world, crumble, clock);
+      return;
     }
-    renderer.draw(game, input.mouse, best);
+
+    if (run.mode === MODE_PAUSED) {
+      renderer.view(player);
+      renderer.setAim(null);
+      renderer.draw(world, crumble, clock);
+      return;
+    }
+
+    if (run.mode === MODE_PLAY) {
+      if (actions & ACT_RESTART) {
+        begin();
+        return;
+      }
+      if (actions & ACT_PAUSE) {
+        pause();
+        return;
+      }
+      let accumulator = dt;
+      let steps = 0;
+      while (accumulator >= STEP && steps < 6 && run.mode === MODE_PLAY) {
+        game.step(STEP, input.controls(STEP));
+        accumulator -= STEP;
+        steps += 1;
+      }
+      if (run.mode !== MODE_PLAY) {
+        finish();
+        return;
+      }
+      renderer.view(player);
+      renderer.setAim(player.aim());
+      renderer.draw(world, crumble, clock);
+      return;
+    }
+
+    if (actions & (ACT_START | ACT_RESTART)) {
+      begin();
+      return;
+    }
+    renderer.setAim(null);
+    renderer.draw(world, crumble, clock);
   }
 
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden && game.run.mode === MODE_PLAY) game.run.mode = MODE_PAUSED;
-  });
   requestAnimationFrame(frame);
+}
+
+function runShot(name) {
+  window.__shotReady = false;
+  const mode = stageShot(name, game, renderer);
+  if (mode === MODE_TITLE) ui.showTitle();
+  else if (mode === MODE_WON || mode === MODE_LOST) {
+    ui.showPlay();
+    ui.showEnd({ won: mode === MODE_WON, time: run.time, crystals: run.crystals, reason: run.reason });
+  } else {
+    ui.showPlay();
+    ui.updateHud({ time: run.time, crystals: run.crystals, integrity: crumble.state.integrity, slot: run.slot });
+    ui.toast('The rim is giving way');
+  }
+  if (mode === MODE_PLAY) renderer.view(player);
+  renderer.setAim(null);
+
+  let painted = 0;
+  function paint() {
+    renderer.draw(world, crumble, mode === MODE_PLAY ? 12.5 : 8);
+    painted += 1;
+    if (painted < 3) requestAnimationFrame(paint);
+    else window.__shotReady = true;
+  }
+  requestAnimationFrame(paint);
 }
 
 if (shot) runShot(shot);

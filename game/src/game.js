@@ -1,9 +1,11 @@
-// The rules of a run: the world and the digger, the blocks carried, the gems dug, the clock, and
-// how a run ends (every gem dug, or the digger in lava). One step advances the twist's falling
-// blocks, the body, and the dig or place the mouse asked for.
-import { AIR, BLOCKS, DIRT, GEM, GEMS, HOTBAR, SAND, STONE, TILE, VIEW } from './config.js';
+// The rules of a run: one island, one walker, the crystals still buried in it, the clock, and the
+// three ways a run ends (all six crystals, a fall into the void, or the isle coming apart). A step
+// advances the body, the rim, and whatever the pointer asked for.
+import { AIR, BLOCKS, CRYSTALS, CRYSTAL, HOTBAR, VOID_Y } from './config.js';
 import { createWorld } from './world.js';
 import { createPlayer } from './player.js';
+import { createCrumble } from './crumble.js';
+import { createRandom } from './random.js';
 
 export const MODE_TITLE = 'title';
 export const MODE_PLAY = 'play';
@@ -11,73 +13,116 @@ export const MODE_PAUSED = 'paused';
 export const MODE_WON = 'won';
 export const MODE_LOST = 'lost';
 
-export function createGame(random) {
-  const world = createWorld(random);
+export function createGame({ seed, audio, ui }) {
+  const world = createWorld(createRandom(seed));
   const player = createPlayer(world);
-  const run = { mode: MODE_TITLE, time: 0, gems: 0, slot: 0, carried: { [DIRT]: 8, [SAND]: 4, [STONE]: 0 }, dug: 0, placed: 0, message: '' };
-  const camera = { x: 0, y: 0 };
+  const crumble = createCrumble(world, createRandom(seed ^ 0x51f15e), {
+    onRing: () => audio.crumble(),
+    onCrumble: () => {},
+  });
+  const run = {
+    mode: MODE_TITLE,
+    time: 0,
+    crystals: 0,
+    slot: 0,
+    mined: 0,
+    placed: 0,
+    best: 0,
+    reason: '',
+    lowWarned: false,
+  };
 
   function reset() {
-    world.generate();
-    player.spawn(Math.floor(world.width / 2));
-    Object.assign(run, { time: 0, gems: 0, slot: 0, carried: { [DIRT]: 8, [SAND]: 4, [STONE]: 0 }, dug: 0, placed: 0, message: '' });
-    follow(1);
+    world.grow();
+    crumble.reset();
+    player.respawn(world.state.spawn.x, world.state.spawn.y, world.state.spawn.z, seed % 2 === 0 ? 0.6 : -0.5);
+    run.time = 0;
+    run.crystals = 0;
+    run.slot = 0;
+    run.mined = 0;
+    run.placed = 0;
+    run.reason = '';
+    run.lowWarned = false;
   }
 
-  /** Ease the camera toward the digger, kept inside the world. */
-  function follow(rate) {
-    const b = player.body;
-    const tx = (b.x + 0.4) * TILE - VIEW.width / 2;
-    const ty = (b.y + 0.8) * TILE - VIEW.height / 2;
-    camera.x += (tx - camera.x) * rate;
-    camera.y += (ty - camera.y) * rate;
-    camera.x = Math.max(0, Math.min(world.width * TILE - VIEW.width, camera.x));
-    camera.y = Math.max(0, Math.min(world.height * TILE - VIEW.height, camera.y));
+  function takeCrystal(hit) {
+    for (const crystal of world.state.crystals) {
+      if (crystal.x === hit.x && crystal.y === hit.y && crystal.z === hit.z && !crystal.taken) {
+        crystal.taken = true;
+        run.crystals += 1;
+        audio.crystal();
+        if (run.crystals >= CRYSTALS) {
+          run.mode = MODE_WON;
+          audio.won();
+        } else if (ui) {
+          ui.toast(`Sky Crystal ${run.crystals} of ${CRYSTALS}`);
+        }
+        return;
+      }
+    }
   }
 
-  /** The cell under a point of the screen. */
-  function cellAt(px, py) {
-    return { x: Math.floor((px + camera.x) / TILE), y: Math.floor((py + camera.y) / TILE) };
-  }
-
-  function digAt(cx, cy) {
-    if (!player.reaches(cx, cy)) return false;
-    const id = world.dig(cx, cy);
+  function mine() {
+    const hit = player.aim();
+    if (!hit) return false;
+    const id = world.get(hit.x, hit.y, hit.z);
     if (id === AIR) return false;
-    run.dug += 1;
-    if (id === GEM) {
-      run.gems += 1;
-      run.message = run.gems === GEMS ? 'Last gem!' : `Gem ${run.gems} of ${GEMS}`;
-      if (run.gems === GEMS) run.mode = MODE_WON;
-    } else if (id in run.carried) run.carried[id] += 1;
+    if (id === CRYSTAL) takeCrystal(hit);
+    world.dig(hit.x, hit.y, hit.z);
+    crumble.forgetPlaced(hit.x, hit.y, hit.z);
+    run.mined += 1;
+    if (id !== CRYSTAL) audio.mine(BLOCKS[id].name);
     return true;
   }
 
-  function placeAt(cx, cy) {
+  function build() {
+    const hit = player.aim();
+    if (!hit) return false;
+    const x = hit.x + hit.normal.x;
+    const y = hit.y + hit.normal.y;
+    const z = hit.z + hit.normal.z;
+    if (!world.inside(x, y, z) || world.get(x, y, z) !== AIR) return false;
+    if (player.blocksBody(x, y, z)) return false;
     const id = HOTBAR[run.slot];
-    if (run.carried[id] <= 0 || !player.reaches(cx, cy) || player.overlaps(cx, cy)) return false;
-    if (!world.place(cx, cy, id)) return false;
-    run.carried[id] -= 1;
+    if (!world.place(x, y, z, id)) return false;
+    crumble.markPlaced(x, y, z);
     run.placed += 1;
+    audio.place();
     return true;
   }
 
-  /** One step of play. */
+  /** One fixed step of play; `controls` is the input snapshot for this step. */
   function step(dt, controls) {
     if (run.mode !== MODE_PLAY) return;
     run.time += dt;
-    world.settle(dt);
-    if (player.update(dt, controls.move, controls.jump)) {
-      run.mode = MODE_LOST;
-      run.message = 'Burned in the lava';
+    player.body.yaw = controls.yaw;
+    player.body.pitch = controls.pitch;
+    player.update(dt, controls.move, controls.jump, controls.sprint);
+    if (controls.slot >= 0 && controls.slot < HOTBAR.length) run.slot = controls.slot;
+    if (controls.mine) mine();
+    if (controls.build) build();
+    crumble.update(dt);
+
+    if (ui) {
+      if (crumble.state.integrity <= 50 && !run.lowWarned) {
+        run.lowWarned = true;
+        ui.toast('The isle is giving way — move inward');
+      }
+      ui.updateHud({ time: run.time, crystals: run.crystals, integrity: crumble.state.integrity, slot: run.slot });
     }
-    if (controls.slot >= 0) run.slot = controls.slot;
-    const cell = cellAt(controls.mouse.x, controls.mouse.y);
-    if (controls.dig) digAt(cell.x, cell.y);
-    if (controls.place) placeAt(cell.x, cell.y);
-    follow(0.12);
+
+    if (run.mode === MODE_PLAY && player.body.y < VOID_Y) {
+      run.mode = MODE_LOST;
+      run.reason = 'the void took you';
+      audio.lost();
+    }
+    if (run.mode === MODE_PLAY && world.state.crystals.every((crystal) => crystal.taken)) {
+      run.mode = MODE_WON;
+      audio.won();
+    }
   }
 
-  reset();
-  return { world, player, run, camera, reset, step, follow, cellAt, digAt, placeAt, blockName: (id) => BLOCKS[id].name };
+  const crystalTotal = () => world.state.crystals.length;
+
+  return { world, player, crumble, run, reset, step, mine, build, seed, crystalTotal, ui };
 }
