@@ -1,4 +1,4 @@
-// Seeded randomness: one mulberry32 stream per job, so a seed always grows the same island and the
+// Seeded randomness for Skyfall Isles: one mulberry32 stream per job, so a seed always grows the same island and the
 // same collapse. Two helpers keep the world code readable.
 
 export function createRandom(seed) {

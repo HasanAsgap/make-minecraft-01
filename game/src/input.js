@@ -1,4 +1,4 @@
-// Keyboard and pointer lock: WASD walks, Space jumps, Shift sprints, the mouse turns the head, the
+// Skyfall Isles input: WASD walks, Space jumps, Shift sprints, the mouse turns the head, the
 // left button mines (held, it keeps mining), the right button builds, and 1 to 5 pick a block. R
 // restarts, Escape frees the pointer, and the browser keeps its own keys to itself.
 export const ACT_START = 1;

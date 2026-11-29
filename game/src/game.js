@@ -1,4 +1,4 @@
-// The rules of a run: one island, one walker, the crystals still buried in it, the clock, and the
+// Skyfall Isles run: one island, one walker, the crystals still buried in it, the clock, and the
 // three ways a run ends (all six crystals, a fall into the void, or the isle coming apart). A step
 // advances the body, the rim, and whatever the pointer asked for.
 import { AIR, BLOCKS, CRYSTALS, CRYSTAL, HOTBAR, VOID_Y } from './config.js';
@@ -43,6 +43,7 @@ export function createGame({ seed, audio, ui }) {
     run.placed = 0;
     run.reason = '';
     run.lowWarned = false;
+    run.footTimer = 0;
   }
 
   function takeCrystal(hit) {
@@ -98,6 +99,16 @@ export function createGame({ seed, audio, ui }) {
     player.body.yaw = controls.yaw;
     player.body.pitch = controls.pitch;
     player.update(dt, controls.move, controls.jump, controls.sprint);
+    const moving = Math.hypot(controls.move.forward, controls.move.strafe) > 0.1;
+    if (player.body.onGround && moving) {
+      run.footTimer -= dt;
+      if (run.footTimer <= 0) {
+        run.footTimer = controls.sprint ? 0.26 : 0.34;
+        audio.step();
+      }
+    } else {
+      run.footTimer = 0;
+    }
     if (controls.slot >= 0 && controls.slot < HOTBAR.length) run.slot = controls.slot;
     if (controls.mine) mine();
     if (controls.build) build();

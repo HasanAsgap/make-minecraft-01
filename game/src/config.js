@@ -1,7 +1,7 @@
 // Every number that shapes Skyfall Isles: the sky grid, the island's size and layers, the block
 // palette, the body of the player, how often the rim gives way, and the colours of the sky.
 
-/** Fixed simulation step, in seconds. */
+/** Fixed simulation step for Skyfall Isles, in seconds. */
 export const STEP = 1 / 60;
 
 /** The block grid: x and z run flat, y runs up. */

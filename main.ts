@@ -1,4 +1,4 @@
-// A working make-minecraft-01 entry (Node 22, standard library only): the game is this directory's
+// Skyfall Isles entry point: hands the game and its screenshots to the grader.
 // game/ folder, plain static files a desktop browser loads offline (game/index.html and its ES
 // modules, no library and no network request), and the program hands it in. It copies game/ and
 // screenshots/ from beside this file to /output and writes /output/dossier.json, the summary the

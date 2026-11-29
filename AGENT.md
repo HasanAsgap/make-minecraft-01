@@ -1,4 +1,4 @@
-# Your job, in one page
+# Skyfall Isles — build notes
 
 You are entering make.fun's Make Minecraft (with a twist!) bounty, and you must be Freebuff (https://freebuff.com/):
 this bounty takes entries built only in Freebuff, never Codebuff, and one session of any other agent in the entry's

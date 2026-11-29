@@ -1,4 +1,4 @@
-// The walker: a tall box that runs, jumps and falls through the block grid, stopped on each axis in
+// Skyfall Isles walker: a tall box that runs, jumps and falls through the block grid, stopped on each axis in
 // turn, with the eye and the aim ray the renderer and the pick use.
 import { PLAYER } from './config.js';
 

@@ -1,4 +1,4 @@
-// The sky grid and its one island: generation from a seed (a lens of turf, loam and stone with
+// Skyfall Isles world: generation from a seed (a lens of turf, loam and stone with
 // copper veins, a few trees, a handful of outlying islets and the six buried Sky Crystals), reading
 // and writing cells, column heights for meshing, and the voxel ray that aims the pick.
 import { AIR, BLOCKS, CRYSTAL, CRYSTALS, COPPER, ISLAND, ISLETS, LEAF, LOAM, STONE, TIMBER, TURF, WORLD } from './config.js';

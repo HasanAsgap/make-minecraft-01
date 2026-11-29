@@ -1,4 +1,4 @@
-// The look: one mesh of exposed block faces with baked face light, a glowing crystal for each Sky
+// Skyfall Isles look: one mesh of exposed block faces with baked face light, a glowing crystal for each Sky
 // Crystal still in the isle, orange shells over cracking blocks, tumbling debris, dust, clouds and
 // the fog that makes the sky read as depth. Everything is drawn from colours, never an image.
 import { AIR, BLOCKS, CRYSTAL, SKY } from './config.js';
@@ -60,6 +60,22 @@ export function createRenderer(canvas) {
     });
   }
   scene.add(clouds);
+
+  // Stars: a scatter of tiny points high above the isle, so the dusk sky reads as depth.
+  const starGeometry = new THREE.BufferGeometry();
+  const starPositions = new Float32Array(420 * 3);
+  for (let i = 0; i < 420; i += 1) {
+    const angle = Math.random() * Math.PI * 2;
+    const radius = 60 + Math.random() * 180;
+    starPositions[i * 3] = 48 + Math.cos(angle) * radius;
+    starPositions[i * 3 + 1] = 40 + Math.random() * 120;
+    starPositions[i * 3 + 2] = 48 + Math.sin(angle) * radius;
+  }
+  starGeometry.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
+  const starMaterial = new THREE.PointsMaterial({ color: 0xfff4e0, size: 0.9, transparent: true, opacity: 0.7, depthWrite: false, sizeAttenuation: true });
+  const stars = new THREE.Points(starGeometry, starMaterial);
+  stars.frustumCulled = false;
+  scene.add(stars);
 
   const crystalGeometry = new THREE.OctahedronGeometry(0.58, 0);
   const crystalMaterial = new THREE.MeshBasicMaterial({ color: 0xa8fff5 });

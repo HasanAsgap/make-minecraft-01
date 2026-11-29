@@ -1,4 +1,4 @@
-// A tiny static server for game/ (Node 22, standard library only), so an entry can be played
+// Static server for Skyfall Isles: serves game/ on localhost for play and screenshots.
 // locally without a build step: `node serve.ts` serves game/ on http://localhost:8080.
 // It sends the MIME types a browser game needs, refuses any path outside game/, and otherwise
 // does nothing clever: this is a development convenience, not a web server for the internet.

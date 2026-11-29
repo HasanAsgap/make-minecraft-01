@@ -1,4 +1,4 @@
-// The twist: the isle gives way at its rim. Every few seconds a ring of outermost blocks is marked,
+// Skyfall Isles twist: the isle gives way at its rim. Every few seconds a ring of outermost blocks is marked,
 // shakes, and then drops into the sky, throwing dust after it; blocks the player hangs past the edge
 // let go the moment nothing holds them. Island Integrity falls with every ring, and at zero the whole
 // isle comes apart. This file owns the crack fuses, the tumbling debris and the dust.
@@ -80,7 +80,7 @@ export function createCrumble(world, random, hooks = {}) {
       age: 0,
       dustTimer: 0,
     });
-    dustAt(entry.x, entry.y, entry.z, 5, 0.9);
+    dustAt(entry.x, entry.y, entry.z, 8, 1.1);
     if (hooks.onCrumble) hooks.onCrumble(entry);
   }
 
